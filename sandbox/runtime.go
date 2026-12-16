@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -38,6 +40,16 @@ type ContainerSpec struct {
 	EgressProxy string            // host:port that must be the tool's ONLY network route
 	Image       string            // optional container image for the tool
 	Env         map[string]string // extra environment for the tool
+	// Secrets are read-only credential files the runtime must make available to
+	// the tool at their Dest path (the authenticated adapters reference only
+	// that path). A pinned runtime bind-mounts Source->Dest; the dev runtime
+	// best-effort links them. Resolved from cred_ref by the Runner — the secret
+	// value never passes through args/argv/findings.
+	Secrets []SecretMount
+	// EgressPorts are the TCP ports the tool is permitted to reach on the target
+	// (e.g. 22 for an SSH-based host audit). The egress proxy enforces them; a
+	// runtime that cannot pin egress ignores them (and is non-Isolated).
+	EgressPorts []int
 }
 
 // ContainerRuntime executes a ContainerSpec under its isolation guarantee.
@@ -93,6 +105,19 @@ func (LocalRuntime) Run(ctx context.Context, spec ContainerSpec) (ToolResult, er
 	}
 	for k, v := range spec.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	// Dev best-effort for secrets: a real pinned runtime bind-mounts Source->Dest
+	// read-only. LocalRuntime is not isolated, so it links the secret into place
+	// if it can and always advertises the source via env, without ever putting
+	// the secret value on the command line.
+	for _, m := range spec.Secrets {
+		cmd.Env = append(cmd.Env, "RT_CRED_"+strings.ToUpper(m.Ref)+"="+m.Source)
+		if m.Dest != "" && m.Source != m.Dest {
+			if err := os.MkdirAll(filepath.Dir(m.Dest), 0o700); err == nil {
+				_ = os.Remove(m.Dest)
+				_ = os.Symlink(m.Source, m.Dest) // best-effort; ignored if unprivileged
+			}
+		}
 	}
 	stdout, err := cmd.Output()
 	res := ToolResult{Stdout: string(stdout)}

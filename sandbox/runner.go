@@ -75,6 +75,10 @@ type Runner struct {
 	// EgressProxy is the host:port every tool's network traffic must be pinned
 	// to. Passed to the runtime in each ContainerSpec.
 	EgressProxy string
+	// Secrets resolves a request's cred_ref to a host secret the runtime mounts
+	// read-only for the tool. nil means authenticated tools cannot run (a
+	// cred_ref request fails closed).
+	Secrets SecretStore
 	// AllowUnisolated permits running on a non-isolated runtime (LocalRuntime).
 	// Defaults false: the sandbox refuses to run unless egress can be pinned —
 	// fail closed. Set true only for development.
@@ -123,9 +127,37 @@ func (r *Runner) Run(ctx context.Context, req ToolRequest) (ToolResult, error) {
 	if err != nil {
 		return ToolResult{}, err
 	}
-	return rt.Run(ctx, ContainerSpec{
+	spec := ContainerSpec{
 		Argv:        argv,
 		Timeout:     req.Timeout,
 		EgressProxy: r.EgressProxy,
-	})
+	}
+	// Resolve a credential reference (authenticated adapters) to a mounted
+	// secret. Fail CLOSED: a cred_ref the store cannot resolve must not run.
+	if ref := req.Args["cred_ref"]; ref != "" {
+		if r.Secrets == nil {
+			return ToolResult{}, fmt.Errorf("tool %q requests cred_ref %q but no secret store is configured", req.Tool, ref)
+		}
+		src, ok := r.Secrets.Resolve(ref)
+		if !ok {
+			return ToolResult{}, fmt.Errorf("tool %q: unknown or unreadable cred_ref %q (fail closed)", req.Tool, ref)
+		}
+		san := safeToken(ref)
+		spec.Secrets = append(spec.Secrets, SecretMount{
+			Ref: san, Source: src, Dest: credsDir + "/" + san,
+		})
+	}
+	// Let an adapter declare the egress ports its transport needs, so the proxy
+	// can allow exactly those (e.g. 22 for SSH) and nothing else.
+	if ep, ok := adapter.(EgressPorter); ok {
+		spec.EgressPorts = ep.EgressPorts(req)
+	}
+	return rt.Run(ctx, spec)
+}
+
+// EgressPorter is an optional Adapter capability: it declares the TCP ports the
+// tool must reach on the target. Adapters that only use the egress proxy's
+// default (HTTP) need not implement it.
+type EgressPorter interface {
+	EgressPorts(req ToolRequest) []int
 }
