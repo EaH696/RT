@@ -41,15 +41,17 @@ def run_and_ingest(
     tier: str = "analysis",
     confirmed: bool = False,
     timeout_seconds: int = 900,
+    phase: str = "baseline",
 ) -> AssessResult:
-    """Run one tool via the sandbox and ingest its report into the graph."""
+    """Run one tool via the sandbox and ingest its report into the graph.
+    phase="post" tags the findings as a remediation retest (A9)."""
     store.require()
     res = client.run(tool=tool, target=target, args=args or {}, tier=tier,
                      confirmed=confirmed, timeout_seconds=timeout_seconds)
     if res.err:
         raise RuntimeError(f"sandbox refused/failed {tool} on {target}: {res.err}")
 
-    specs = ingest_output(store, tool=tool, stdout=res.stdout, target=target)
+    specs = ingest_output(store, tool=tool, stdout=res.stdout, target=target, phase=phase)
     vulns = sum(1 for s in specs if s["kind"] == "vuln")
     return AssessResult(
         tool=tool, target=target, exit_code=res.exit_code,
@@ -58,14 +60,19 @@ def run_and_ingest(
     )
 
 
-def ingest_output(store: Store, *, tool: str, stdout: str, target: str | None) -> list[dict]:
+def ingest_output(store: Store, *, tool: str, stdout: str, target: str | None,
+                  phase: str = "baseline") -> list[dict]:
     """Parse already-captured tool stdout and write findings. Shared by
-    `rt assess` (live) and `rt ingest` (a saved/streamed report)."""
+    `rt assess` (live) and `rt ingest` (a saved/streamed report). phase is
+    recorded on each finding so A9 post-assessment can diff retest vs baseline."""
     specs = parsers.parse_report(tool, stdout, target=target)
     for spec in specs:
+        data = dict(spec.get("data") or {})
+        data["phase"] = phase
         store.add_finding(
             spec["description"], creator=tool, kind=spec["kind"],
-            data=spec.get("data") or {}, target=spec.get("target") or target,
+            data=data, target=spec.get("target") or target,
             title=spec.get("title"), doc=spec.get("doc"),
         )
+        spec["data"] = data
     return specs
