@@ -224,10 +224,29 @@ def cmd_ingest(args) -> int:
         text = sys.stdin.read()
     else:
         text = Path(args.report).read_text(encoding="utf-8", errors="replace")
-    specs = assess.ingest_output(s, tool=args.tool, stdout=text, target=args.target)
+    specs = assess.ingest_output(s, tool=args.tool, stdout=text, target=args.target,
+                                 phase=args.phase)
     vulns = sum(1 for spec in specs if spec["kind"] == "vuln")
     print(f"ingested {len(specs)} finding(s) from {args.tool} "
-          f"({vulns} vuln, {len(specs) - vulns} note)")
+          f"({vulns} vuln, {len(specs) - vulns} note) [phase={args.phase}]")
+    return 0
+
+
+def cmd_postassess(args) -> int:
+    """A9: diff retest (post) findings against the baseline and report."""
+    from . import postassess
+    s = _store(args); s.require()
+    r = postassess.classify(s, tool=args.tool, target=args.target)
+    print(f"Post-assessment: {len(r.resolved)} resolved, "
+          f"{len(r.still_open)} still open, {len(r.new_in_post)} new in retest")
+    for f in r.still_open:
+        d = f.get("data") or {}
+        print(f"  STILL OPEN  {d.get('name', '')}  {f.get('title') or ''}  "
+              f"({f.get('target') or d.get('host', '')})")
+    for f in r.new_in_post:
+        d = f.get("data") or {}
+        print(f"  NEW         {d.get('name', '')}  {f.get('title') or ''}  "
+              f"({f.get('target') or d.get('host', '')})")
     return 0
 
 
@@ -242,6 +261,7 @@ def cmd_assess(args) -> int:
         r = assess.run_and_ingest(
             s, client, tool=args.tool, target=args.target, args=_kv(args.arg),
             tier=args.tier, confirmed=args.confirm, timeout_seconds=args.timeout,
+            phase=args.phase,
         )
     except TransportError as e:
         raise RTError(f"sandbox transport: {e}")
@@ -344,6 +364,8 @@ def build_parser() -> argparse.ArgumentParser:
     ing.add_argument("--tool", required=True, choices=["ciscat", "lynis"])
     ing.add_argument("--report", required=True, help="report file path, or - for stdin")
     ing.add_argument("--target", help="host the report is about (sets finding target)")
+    ing.add_argument("--phase", default="baseline", choices=["baseline", "post"],
+                     help="post tags these as a remediation retest (A9)")
     ing.set_defaults(func=cmd_ingest)
 
     asz = sub.add_parser("assess", help="run a host assessment via the sandbox and ingest it (closed loop)")
@@ -355,7 +377,14 @@ def build_parser() -> argparse.ArgumentParser:
     asz.add_argument("--tier", default="analysis")
     asz.add_argument("--confirm", action="store_true", help="carry operator confirmation (for gated tiers)")
     asz.add_argument("--timeout", type=int, default=900)
+    asz.add_argument("--phase", default="baseline", choices=["baseline", "post"],
+                     help="post tags the run as a remediation retest (A9)")
     asz.set_defaults(func=cmd_assess)
+
+    pa = sub.add_parser("postassess", help="A9: diff retest findings against the baseline")
+    pa.add_argument("--tool", help="limit to one tool (e.g. ciscat)")
+    pa.add_argument("--target", help="limit to one host")
+    pa.set_defaults(func=cmd_postassess)
 
     r = sub.add_parser("run", help="drive the commander/executor loop")
     r.add_argument("--model", required=True, help="agent model (passed to RT_AGENT_BIN)")

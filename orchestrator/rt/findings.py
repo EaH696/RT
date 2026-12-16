@@ -68,4 +68,9 @@ def render_markdown(store: Store) -> str:
         ]
         if v.get("doc"):
             lines += ["**Evidence / reproduction:**", "", v["doc"], ""]
+
+    from .postassess import render_section
+    section = render_section(store)
+    if section:
+        lines += ["", section]
     return "\n".join(lines)
