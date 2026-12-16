@@ -63,3 +63,20 @@ def test_report_empty_graph_is_valid():
         r = render_report(s)
         assert "No vulnerabilities confirmed" in r
         assert "## 1. Executive Summary" in r
+
+
+def test_post_phase_excluded_from_detailed_sections():
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _store(tmp)
+        s.add_finding("baseline issue", creator="ciscat", kind="vuln",
+                      data={"severity": "high", "name": "rule_X", "phase": "baseline"},
+                      target="10.0.0.5", title="Baseline Issue X")
+        s.add_finding("retest issue", creator="ciscat", kind="vuln",
+                      data={"severity": "high", "name": "rule_Y", "phase": "post"},
+                      target="10.0.0.5", title="Retest Only Y")
+        r = render_report(s, client="JPN")
+        assert "Baseline Issue X" in r              # baseline shown
+        assert "### RT-" in r and "Retest Only Y" not in r.split("## Appendix")[0].split("Post-Assessment")[0]
+        assert "Post-Assessment Verification" in r  # retest reflected in A9 section
