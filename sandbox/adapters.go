@@ -55,7 +55,9 @@ func (nucleiAdapter) Argv(req ToolRequest) ([]string, error) {
 // DefaultAdapters is the registry the sandbox boots with.
 func DefaultAdapters() map[string]Adapter {
 	m := map[string]Adapter{}
-	for _, a := range []Adapter{nmapAdapter{}, nucleiAdapter{}} {
+	adapters := []Adapter{nmapAdapter{}, nucleiAdapter{}}
+	adapters = append(adapters, HostAuthAdapters()...) // lynis, ciscat (CIS Benchmark)
+	for _, a := range adapters {
 		m[a.Name()] = a
 	}
 	return m
