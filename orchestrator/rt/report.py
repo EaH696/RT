@@ -93,7 +93,9 @@ def render_report(store: Store, *, client: str | None = None,
     client = client or p.get("client") or "(Client)"
     title = title or "Security Posture Assessment Report"
     rdate = report_date or date.today().strftime("%d %B %Y")
-    vulns = collect_vulns(store)  # severity-sorted
+    # Sections 2/4/5 reflect the BASELINE assessment; a retest (phase=post) is
+    # summarised only in the A9 Post-Assessment Verification section below.
+    vulns = [v for v in collect_vulns(store) if (v.get('data') or {}).get('phase') != 'post']
     counts = summary_counts(store)
     rating = _overall_rating(vulns)
 
