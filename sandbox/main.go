@@ -15,6 +15,7 @@ import (
 func main() {
 	addr := flag.String("addr", "", "serve the HTTP ToolRunner on this address (e.g. 127.0.0.1:8800)")
 	egress := flag.String("egress", "", "egress proxy host:port tools must be pinned to (policy-gate)")
+	creds := flag.String("creds", "", "directory of credential files resolved by cred_ref (authenticated adapters)")
 	dev := flag.Bool("dev", false, "allow the non-isolated LocalRuntime (development only — egress NOT pinned)")
 	flag.Parse()
 
@@ -25,6 +26,9 @@ func main() {
 		Runtime:         LocalRuntime{},
 		EgressProxy:     *egress,
 		AllowUnisolated: *dev,
+	}
+	if *creds != "" {
+		r.Secrets = DirSecretStore{Dir: *creds}
 	}
 
 	if *addr == "" {

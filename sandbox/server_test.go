@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -19,16 +21,19 @@ func (e echoRuntime) Run(_ context.Context, _ ContainerSpec) (ToolResult, error)
 	return ToolResult{ExitCode: 0, Stdout: e.out}, nil
 }
 
-func newTestServer(out string) http.Handler {
+func newTestServer(t *testing.T, out string) http.Handler {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "k"), []byte("SECRET"), 0o600)
 	return NewServer(&Runner{
 		Gate:     allowGate{true},
 		Adapters: DefaultAdapters(),
 		Runtime:  echoRuntime{out: out},
+		Secrets:  DirSecretStore{Dir: dir},
 	})
 }
 
 func TestServeRunReturnsReportStdout(t *testing.T) {
-	srv := httptest.NewServer(newTestServer("<xccdf>report</xccdf>"))
+	srv := httptest.NewServer(newTestServer(t, "<xccdf>report</xccdf>"))
 	defer srv.Close()
 
 	body := `{"tool":"ciscat","target":"10.0.0.12","tier":"analysis",
@@ -68,7 +73,7 @@ func TestServeRefusalIsConflict(t *testing.T) {
 }
 
 func TestHealthz(t *testing.T) {
-	srv := httptest.NewServer(newTestServer(""))
+	srv := httptest.NewServer(newTestServer(t, ""))
 	defer srv.Close()
 	resp, err := http.Get(srv.URL + "/healthz")
 	if err != nil {

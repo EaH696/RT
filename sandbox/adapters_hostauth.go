@@ -148,6 +148,17 @@ func (ciscatAdapter) Argv(req ToolRequest) ([]string, error) {
 	return []string{"sh", "-c", script, "rt-sandbox", req.Target}, nil
 }
 
+// EgressPorts: Lynis audits over SSH, so the proxy must allow TCP/22.
+func (lynisAdapter) EgressPorts(ToolRequest) []int { return []int{22} }
+
+// EgressPorts: CIS-CAT connects over SSH (Linux) or WinRM (Windows).
+func (ciscatAdapter) EgressPorts(req ToolRequest) []int {
+	if safeToken(req.Args["proto"]) == "winrm" {
+		return []int{5985, 5986}
+	}
+	return []int{22}
+}
+
 // HostAuthAdapters registers the authenticated host-assessment tools.
 func HostAuthAdapters() []Adapter {
 	return []Adapter{lynisAdapter{}, ciscatAdapter{}}
