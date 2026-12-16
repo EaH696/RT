@@ -272,7 +272,12 @@ def cmd_assess(args) -> int:
 
 def cmd_report(args) -> int:
     s = _store(args); s.require()
-    print(findings_mod.render_markdown(s))
+    if getattr(args, "simple", False):
+        print(findings_mod.render_markdown(s))
+        return 0
+    from . import report as report_mod
+    print(report_mod.render_report(s, client=args.client, title=args.title,
+                                   report_date=args.date))
     return 0
 
 
@@ -342,8 +347,15 @@ def build_parser() -> argparse.ArgumentParser:
     sc.set_defaults(func=cmd_scope)
 
     for name, fn in (("status", cmd_status), ("graph", cmd_graph),
-                     ("frontier", cmd_frontier), ("queue", cmd_queue), ("report", cmd_report)):
+                     ("frontier", cmd_frontier), ("queue", cmd_queue)):
         sp = sub.add_parser(name); sp.set_defaults(func=fn)
+
+    rep = sub.add_parser("report", help="render the A16 client report (HexaLab governance)")
+    rep.add_argument("--client", help="client/legal entity name for the cover")
+    rep.add_argument("--title", help="report title (default: Security Posture Assessment Report)")
+    rep.add_argument("--date", help="report date (default: today, e.g. '06 January 2027')")
+    rep.add_argument("--simple", action="store_true", help="plain findings list instead of the governed report")
+    rep.set_defaults(func=cmd_report)
 
     f = sub.add_parser("finding"); f.add_argument("description")
     f.add_argument("-k", "--kind", default="note"); f.add_argument("--target")
