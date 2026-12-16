@@ -1,20 +1,39 @@
 package main
 
-import "log"
+import (
+	"flag"
+	"log"
+	"net/http"
+)
 
-// Entry point is a scaffold placeholder. The sandbox will expose a gRPC service
-// (see /proto/rt.proto) that the orchestrator calls to run tools. For now this
-// keeps the module building and documents the wiring.
+// rt-sandbox entry point. With -addr it serves the HTTP ToolRunner the
+// orchestrator calls (see server.go); otherwise it prints the scaffold note.
 //
 // The runtime seam is real: in production, construct the Runner with a pinned
 // (gVisor/Firecracker) ContainerRuntime and the egress-proxy address, so every
 // tool runs with its network locked to the policy-gate. See docs/EGRESS.md.
 func main() {
-	log.Println("rt-sandbox scaffold — wire the gRPC ToolRunner service here (see proto/rt.proto)")
+	addr := flag.String("addr", "", "serve the HTTP ToolRunner on this address (e.g. 127.0.0.1:8800)")
+	egress := flag.String("egress", "", "egress proxy host:port tools must be pinned to (policy-gate)")
+	dev := flag.Bool("dev", false, "allow the non-isolated LocalRuntime (development only — egress NOT pinned)")
+	flag.Parse()
+
 	// Production wiring (once the pinned runtime lands on the host):
-	//   r := &Runner{Gate: gate, Adapters: DefaultAdapters(),
-	//       Runtime: PinnedRuntime{Kind: "gvisor"}, EgressProxy: "127.0.0.1:8900"}
-	// Development only (NOT isolated — egress cannot be pinned):
-	r := &Runner{Adapters: DefaultAdapters(), Runtime: LocalRuntime{}, AllowUnisolated: true}
-	_ = r
+	//   Runtime: PinnedRuntime{Kind: "gvisor"}, EgressProxy: *egress
+	r := &Runner{
+		Adapters:        DefaultAdapters(),
+		Runtime:         LocalRuntime{},
+		EgressProxy:     *egress,
+		AllowUnisolated: *dev,
+	}
+
+	if *addr == "" {
+		log.Println("rt-sandbox: no -addr given; not serving. Pass -addr 127.0.0.1:8800 to run the ToolRunner.")
+		return
+	}
+	if *dev {
+		log.Println("rt-sandbox: WARNING running with -dev (LocalRuntime, egress NOT pinned) — gated tiers still refused")
+	}
+	log.Printf("rt-sandbox: ToolRunner on http://%s  (/run, /healthz)", *addr)
+	log.Fatal(http.ListenAndServe(*addr, NewServer(r)))
 }

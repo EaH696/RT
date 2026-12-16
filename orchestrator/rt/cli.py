@@ -215,6 +215,41 @@ def cmd_run(args) -> int:
     return 0
 
 
+def cmd_ingest(args) -> int:
+    """Parse a saved host-assessment report (CIS-CAT XML / Lynis) into findings.
+    Use --report - to read the report from stdin (e.g. piped from a tool)."""
+    from . import assess
+    s = _store(args); s.require()
+    if args.report == "-":
+        text = sys.stdin.read()
+    else:
+        text = Path(args.report).read_text(encoding="utf-8", errors="replace")
+    specs = assess.ingest_output(s, tool=args.tool, stdout=text, target=args.target)
+    vulns = sum(1 for spec in specs if spec["kind"] == "vuln")
+    print(f"ingested {len(specs)} finding(s) from {args.tool} "
+          f"({vulns} vuln, {len(specs) - vulns} note)")
+    return 0
+
+
+def cmd_assess(args) -> int:
+    """Run an authenticated host assessment via the sandbox and ingest its
+    report in one step — the closed loop (no separate `rt ingest`)."""
+    from . import assess
+    from .transport import ToolRunnerClient, TransportError
+    s = _store(args); s.require()
+    client = ToolRunnerClient(args.sandbox, timeout=args.timeout)
+    try:
+        r = assess.run_and_ingest(
+            s, client, tool=args.tool, target=args.target, args=_kv(args.arg),
+            tier=args.tier, confirmed=args.confirm, timeout_seconds=args.timeout,
+        )
+    except TransportError as e:
+        raise RTError(f"sandbox transport: {e}")
+    print(f"{args.tool} on {args.target}: exit {r.exit_code}, "
+          f"{r.findings_added} finding(s) ingested ({r.vulns} vuln, {r.notes} note)")
+    return 0
+
+
 def cmd_report(args) -> int:
     s = _store(args); s.require()
     print(findings_mod.render_markdown(s))
@@ -304,6 +339,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("confirm"); c.add_argument("task_id")
     c.add_argument("--operator", required=True); c.set_defaults(func=cmd_confirm)
+
+    ing = sub.add_parser("ingest", help="parse a saved host-assessment report into findings")
+    ing.add_argument("--tool", required=True, choices=["ciscat", "lynis"])
+    ing.add_argument("--report", required=True, help="report file path, or - for stdin")
+    ing.add_argument("--target", help="host the report is about (sets finding target)")
+    ing.set_defaults(func=cmd_ingest)
+
+    asz = sub.add_parser("assess", help="run a host assessment via the sandbox and ingest it (closed loop)")
+    asz.add_argument("--tool", required=True, choices=["ciscat", "lynis"])
+    asz.add_argument("--target", required=True, help="authorized host (policy-gate checked by the sandbox)")
+    asz.add_argument("--sandbox", default="http://127.0.0.1:8800", help="sandbox ToolRunner URL")
+    asz.add_argument("-a", "--arg", action="append",
+                     help="tool arg key=value (e.g. -a cred_ref=jpn-key -a user=auditor -a benchmark=CIS_Ubuntu_22.04)")
+    asz.add_argument("--tier", default="analysis")
+    asz.add_argument("--confirm", action="store_true", help="carry operator confirmation (for gated tiers)")
+    asz.add_argument("--timeout", type=int, default=900)
+    asz.set_defaults(func=cmd_assess)
 
     r = sub.add_parser("run", help="drive the commander/executor loop")
     r.add_argument("--model", required=True, help="agent model (passed to RT_AGENT_BIN)")
