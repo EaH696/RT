@@ -295,7 +295,7 @@ def cmd_serve_multi(args) -> int:
     if args.operator_key:
         key = Path(args.operator_key).read_text(encoding="utf-8").strip()
     serve_multi(args.engagements_dir, host=args.host, port=args.port,
-                operator=args.operator, operator_key_hex=key)
+                operator=args.operator, operator_key_hex=key, sandbox_url=args.sandbox)
     return 0
 
 
@@ -429,6 +429,7 @@ def build_parser() -> argparse.ArgumentParser:
     sm.add_argument("--port", type=int, default=8070)
     sm.add_argument("--operator", default="operator")
     sm.add_argument("--operator-key", help="path to the operator seed-hex key, to sign new scopes")
+    sm.add_argument("--sandbox", default=None, help="sandbox ToolRunner URL (default: $RT_SANDBOX or http://sandbox:8800)")
     sm.set_defaults(func=cmd_serve_multi)
 
     a = sub.add_parser("audit", help="the hash-chained evidence trail")

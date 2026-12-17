@@ -21,16 +21,24 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .assess import run_and_ingest
 from .audit import open_audit
+from .parsers import PARSERS
 from .scope import Scope
 from .serve import _project_summary
 from .store import Store, awaiting_confirmation, RTError
+from .transport import ToolRunnerClient, TransportError
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+# tool -> risk tier for a console-launched scan. All non-gated (scans/audits);
+# exploitation stays on the task/approval flow, never a one-click button.
+_TOOL_TIER = {"nmap": "recon", "nuclei": "enum", "lynis": "analysis", "ciscat": "analysis"}
 
 
 def _split_targets(items):
@@ -51,10 +59,12 @@ def _split_targets(items):
 class Engagements:
     """Manages the engagements under a root dir and signs new scopes."""
 
-    def __init__(self, root: Path, operator: str, operator_key_hex: str | None):
+    def __init__(self, root: Path, operator: str, operator_key_hex: str | None,
+                 sandbox_url: str = "http://sandbox:8800"):
         self.root = Path(root)
         self.operator = operator
         self.key = operator_key_hex
+        self.sandbox_url = sandbox_url
         self.root.mkdir(parents=True, exist_ok=True)
 
     def ids(self) -> list[str]:
@@ -87,6 +97,30 @@ class Engagements:
         self.store(eid).init(engagement_id=eid, objective=str(objective or ""),
                              scope_ref=str(scope_path))
         return eid
+
+    def assess(self, eid: str, *, tool: str, target: str, args: dict):
+        """Run a scan through the sandbox for one engagement and ingest findings.
+        Enforces the engagement's signed scope before dispatching."""
+        if eid not in self.ids():
+            raise RTError("unknown engagement")
+        tool = str(tool).strip()
+        if tool not in PARSERS:
+            raise RTError(f"tool {tool!r} is not supported from the console "
+                          f"(have: {', '.join(sorted(PARSERS))})")
+        target = str(target).strip()
+        if not target:
+            raise RTError("a target is required")
+        store = self.store(eid)
+        store.require()
+        # Logical scope enforcement: refuse an out-of-scope target up front,
+        # independent of the sandbox gate.
+        scope_ref = store.load_project().get("scope_ref")
+        if scope_ref and Path(scope_ref).exists():
+            if not Scope.load(scope_ref).permits(target):
+                raise RTError(f"target {target} is OUT OF SCOPE for {eid}")
+        client = ToolRunnerClient(self.sandbox_url)
+        return run_and_ingest(store, client, tool=tool, target=target,
+                              args=args or {}, tier=_TOOL_TIER.get(tool, "recon"))
 
 
 def make_handler(eng: Engagements):
@@ -159,6 +193,16 @@ def make_handler(eng: Engagements):
                         max_rps=b.get("max_rps", 50))
                     return self._send(201, {"engagement_id": eid})
                 eid, sub = self._eng_base(self.path)
+                if eid is not None and sub == "/api/assess":
+                    b = self._body()
+                    try:
+                        r = eng.assess(eid, tool=b.get("tool", ""), target=b.get("target", ""),
+                                       args=b.get("args") or {})
+                    except TransportError as e:
+                        return self._send(502, {"error": f"sandbox: {e}"})
+                    return self._send(200, {"tool": r.tool, "target": r.target,
+                                            "exit_code": r.exit_code, "findings_added": r.findings_added,
+                                            "vulns": r.vulns, "notes": r.notes})
                 if eid is not None and sub == "/api/approve":
                     if eid not in eng.ids():
                         return self._send(404, {"error": "unknown engagement"})
@@ -181,8 +225,9 @@ def make_handler(eng: Engagements):
 
 
 def serve_multi(root, host="127.0.0.1", port=8070, *, operator="operator",
-                operator_key_hex=None) -> None:
-    eng = Engagements(Path(root), operator, operator_key_hex)
+                operator_key_hex=None, sandbox_url=None) -> None:
+    sandbox_url = sandbox_url or os.environ.get("RT_SANDBOX", "http://sandbox:8800")
+    eng = Engagements(Path(root), operator, operator_key_hex, sandbox_url=sandbox_url)
     httpd = ThreadingHTTPServer((host, port), make_handler(eng))
     print(f"rt serve-multi: console API on http://{host}:{port} "
           f"({len(eng.ids())} engagement(s) under {root})")

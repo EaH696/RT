@@ -81,3 +81,20 @@ def test_parse_report_dispatch_and_unknown():
         pass
     else:
         raise AssertionError("unknown tool must raise ValueError")
+
+
+NMAP_XML = ('<?xml version="1.0"?><nmaprun><host>'
+            '<address addr="10.0.0.5" addrtype="ipv4"/><ports>'
+            '<port protocol="tcp" portid="22"><state state="open"/>'
+            '<service name="ssh" product="OpenSSH" version="8.9"/></port>'
+            '<port protocol="tcp" portid="80"><state state="closed"/></port>'
+            '</ports></host></nmaprun>')
+
+def test_nmap_open_ports_become_services():
+    from rt.parsers import parse_nmap_xml
+    specs = parse_nmap_xml(NMAP_XML, target="10.0.0.5")
+    svcs = [s for s in specs if s["kind"] == "service"]
+    assert len(svcs) == 1
+    assert svcs[0]["data"]["port"] == "22" and svcs[0]["data"]["service"] == "ssh"
+    assert all(s["kind"] != "vuln" for s in specs)   # open ports are surface, not vulns
+    assert any(s["kind"] == "note" for s in specs)

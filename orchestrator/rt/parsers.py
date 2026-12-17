@@ -206,7 +206,59 @@ def parse_lynis_report(dat_text: str, target: str | None = None) -> list[dict]:
     return specs
 
 
-PARSERS = {"ciscat": parse_ciscat_xml, "lynis": parse_lynis_report}
+def parse_nmap_xml(xml_text: str, target: str | None = None) -> list[dict]:
+    """Parse nmap XML (-oX -) into findings: one `service` per open port, plus a
+    per-host `note` summary. Open ports are attack surface, not vulnerabilities,
+    so they are `service`/`note`, never `vuln`."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as e:
+        return [{"kind": "note", "title": "nmap report unparseable",
+                 "description": f"Could not parse nmap XML: {e}",
+                 "target": target, "data": {"tool": "nmap", "status": "parse_error"}}]
+    specs: list[dict] = []
+    for host in root.iter("host"):
+        addr = target or ""
+        for a in host.iter("address"):
+            if a.get("addr"):
+                addr = a.get("addr")
+                break
+        open_ports = []
+        for port in host.iter("port"):
+            state = port.find("state")
+            if state is None or state.get("state") != "open":
+                continue
+            pid = port.get("portid", "")
+            proto = port.get("protocol", "tcp")
+            svc = port.find("service")
+            name = svc.get("name", "") if svc is not None else ""
+            product = " ".join(x for x in [svc.get("product", ""), svc.get("version", "")]
+                               if x) if svc is not None else ""
+            open_ports.append(f"{pid}/{proto} {name}".strip())
+            specs.append({
+                "kind": "service",
+                "title": _clip(f"{name or 'service'} on {addr}:{pid}"
+                               + (f" ({product})" if product else "")),
+                "description": _clip(f"Open {proto} port {pid} ({name or 'unknown'})"
+                                     + (f": {product}" if product else "") + f" on {addr}."),
+                "target": addr,
+                "data": {"host": addr, "port": pid, "proto": proto, "service": name,
+                         "product": product, "tool": "nmap", "status": "open"},
+            })
+        if open_ports:
+            specs.append({
+                "kind": "note", "title": f"nmap: {addr} ({len(open_ports)} open ports)",
+                "description": f"{addr}: " + ", ".join(open_ports),
+                "target": addr, "data": {"tool": "nmap", "host": addr,
+                                         "open_ports": str(len(open_ports))}})
+    if not specs:
+        specs.append({"kind": "note", "title": "nmap: no open ports",
+                      "description": f"nmap found no open ports on {target or 'the target'}.",
+                      "target": target, "data": {"tool": "nmap"}})
+    return specs
+
+
+PARSERS = {"ciscat": parse_ciscat_xml, "lynis": parse_lynis_report, "nmap": parse_nmap_xml}
 
 
 def parse_report(tool: str, text: str, target: str | None = None) -> list[dict]:

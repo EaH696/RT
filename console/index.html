@@ -108,6 +108,25 @@
     </div>
 
     <div class="card">
+      <h2>Run assessment</h2>
+      <div class="row" style="align-items:center;flex-wrap:wrap">
+        <select id="asTool">
+          <option value="nmap">nmap — port / service scan</option>
+          <option value="lynis">lynis — CIS host audit (SSH)</option>
+          <option value="ciscat">ciscat — CIS Benchmark</option>
+        </select>
+        <input id="asTarget" placeholder="target in scope (e.g. 10.0.0.5)" style="min-width:220px">
+        <input id="asArgs" placeholder="args k=v (e.g. cred_ref=key user=auditor benchmark=CIS_Ubuntu_22.04)" style="min-width:340px">
+        <button id="asRun">Run</button>
+        <span id="asMsg" class="muted" style="margin-left:6px"></span>
+      </div>
+      <p class="muted" style="margin:8px 0 0">Runs through the sandbox against the
+        selected engagement; the signed scope refuses out-of-scope targets. New
+        findings appear below. (Authenticated audits need the tool installed in the
+        sandbox image and credentials via <span class="mono">cred_ref</span>.)</p>
+    </div>
+
+    <div class="card">
       <h2>Approval queue — gated tasks awaiting confirmation</h2>
       <div id="approvals"></div>
     </div>
@@ -289,6 +308,27 @@ async function createEngagement(){
   }catch(e){ $("#neErr").textContent = e.message; }
 }
 
+function parseKV(s){
+  const o={}; String(s||"").split(/[\s,]+/).forEach(p=>{
+    const i=p.indexOf("="); if(i>0) o[p.slice(0,i)]=p.slice(i+1);
+  }); return o;
+}
+async function runAssess(){
+  const base="/engagements/"+encodeURIComponent(ENG);
+  const tool=$("#asTool").value, target=$("#asTarget").value.trim();
+  if(!target){ $("#asMsg").textContent="enter a target"; return; }
+  $("#asMsg").textContent="running "+tool+" …"; $("#asRun").disabled=true;
+  try{
+    const r=await api(base+"/api/assess",{
+      method:"POST", headers:Object.assign({"Content-Type":"application/json"},authHeaders()),
+      body:JSON.stringify({tool, target, args:parseKV($("#asArgs").value)})
+    });
+    $("#asMsg").textContent=`done — ${r.findings_added} finding(s) added (${r.vulns} vuln, ${r.notes} note)`;
+    await load();
+  }catch(e){ $("#asMsg").textContent="failed: "+e.message; }
+  finally{ $("#asRun").disabled=false; }
+}
+$("#asRun").onclick = runAssess;
 $("#newBtn").onclick = ()=>$("#newEng").classList.toggle("hidden");
 $("#neCancel").onclick = ()=>$("#newEng").classList.add("hidden");
 $("#neCreate").onclick = createEngagement;

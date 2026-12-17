@@ -33,7 +33,8 @@ func (nmapAdapter) Argv(req ToolRequest) ([]string, error) {
 	if ports := req.Args["ports"]; ports != "" {
 		argv = append(argv, "-p", sanitizePorts(ports))
 	}
-	argv = append(argv, req.Target) // target last, from the authorized field only
+	argv = append(argv, "-oX", "-")  // XML report to stdout, for deterministic parsing
+	argv = append(argv, req.Target)  // target last, from the authorized field only
 	return argv, nil
 }
 
