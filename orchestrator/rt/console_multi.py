@@ -23,6 +23,7 @@ import ipaddress
 import json
 import os
 import re
+from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -41,8 +42,21 @@ _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _TOOL_TIER = {"nmap": "recon", "nuclei": "enum", "lynis": "analysis", "ciscat": "analysis"}
 
 
+def _host(s) -> str:
+    """Normalize a scope entry or scan target to a bare host: strip scheme,
+    path, port and trailing dot, so 'https://app.x/' and 'app.x' are the same."""
+    s = str(s).strip()
+    if "://" in s:
+        parts = urlsplit(s)
+        s = parts.netloc or parts.path
+    s = s.split("/")[0]            # drop any path
+    if s.count(":") == 1:          # drop :port (but leave IPv6 alone)
+        s = s.split(":")[0]
+    return s.strip().rstrip(".")
+
+
 def _split_targets(items):
-    """Sort raw scope entries into CIDRs and domains."""
+    """Sort raw scope entries into CIDRs and domains (domains normalized to host)."""
     cidrs, domains = [], []
     for raw in items or []:
         s = str(raw).strip()
@@ -52,7 +66,9 @@ def _split_targets(items):
             ipaddress.ip_network(s, strict=False)
             cidrs.append(s)
         except ValueError:
-            domains.append(s)
+            h = _host(s)
+            if h:
+                domains.append(h)
     return cidrs, domains
 
 
@@ -116,7 +132,10 @@ class Engagements:
         # independent of the sandbox gate.
         scope_ref = store.load_project().get("scope_ref")
         if scope_ref and Path(scope_ref).exists():
-            if not Scope.load(scope_ref).permits(target):
+            sc = Scope.load(scope_ref)
+            # Check the raw target and its normalized host, so a URL target
+            # matches a bare-domain scope (and vice versa).
+            if not (sc.permits(target) or sc.permits(_host(target))):
                 raise RTError(f"target {target} is OUT OF SCOPE for {eid}")
         client = ToolRunnerClient(self.sandbox_url)
         return run_and_ingest(store, client, tool=tool, target=target,
