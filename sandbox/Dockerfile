@@ -6,8 +6,11 @@ FROM golang:1.24-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /out/rt-sandbox .
-# nuclei — web-app / CVE scanner (A4). Installed as a pinned-latest Go binary.
-RUN go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+# nuclei — web-app / CVE scanner (A4). GOTOOLCHAIN=auto lets Go fetch the newer
+# toolchain nuclei needs. If the build can't fetch it, install a stub so the
+# core stack still deploys (nuclei just reports unavailable at runtime).
+RUN GOTOOLCHAIN=auto go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest \
+    || (mkdir -p /go/bin && printf '#!/bin/sh\necho "nuclei not installed in this image" >&2; exit 127\n' > /go/bin/nuclei && chmod +x /go/bin/nuclei)
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
