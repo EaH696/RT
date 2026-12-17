@@ -24,6 +24,7 @@ malformed output degrades to a note rather than crashing the executor.
 """
 from __future__ import annotations
 
+import json
 import xml.etree.ElementTree as ET
 
 # XCCDF rule @severity -> our report severity vocabulary. A failed control with
@@ -258,7 +259,55 @@ def parse_nmap_xml(xml_text: str, target: str | None = None) -> list[dict]:
     return specs
 
 
-PARSERS = {"ciscat": parse_ciscat_xml, "lynis": parse_lynis_report, "nmap": parse_nmap_xml}
+def parse_nuclei_jsonl(text: str, target: str | None = None) -> list[dict]:
+    """Parse nuclei JSONL (-jsonl) into findings. Each match -> a `vuln` with its
+    severity, matched URL, and OWASP/CWE/CVE references; info-severity -> `note`."""
+    specs: list[dict] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            o = json.loads(line)
+        except (ValueError, json.JSONDecodeError):
+            continue
+        info = o.get("info") or {}
+        sev = _SEV.get(str(info.get("severity", "")).lower(), "info")
+        tid = o.get("template-id") or o.get("templateID") or ""
+        name = info.get("name") or tid or "nuclei finding"
+        matched = (o.get("matched-at") or o.get("matched_at") or o.get("host")
+                   or target or "")
+        cls = info.get("classification") or {}
+        tags = info.get("tags") or []
+        owasp = next((t for t in tags if isinstance(t, str) and t.lower().startswith("owasp")), "")
+        refs = []
+        if owasp:
+            refs.append(owasp.upper())
+        for key in ("cwe-id", "cve-id"):
+            v = cls.get(key)
+            if v:
+                refs.append(", ".join(v) if isinstance(v, list) else str(v))
+        data = {"severity": sev, "host": matched, "name": tid,
+                "status": "detected", "tool": "nuclei"}
+        if refs:
+            data["references"] = "; ".join(refs)
+        if cls.get("cvss-score"):
+            data["cvss"] = str(cls.get("cvss-score"))
+        specs.append({
+            "kind": "note" if sev == "info" else "vuln",
+            "title": _clip(name),
+            "description": _clip(f"nuclei [{tid}] matched at {matched}"),
+            "target": matched, "data": data,
+        })
+    if not specs:
+        specs.append({"kind": "note", "title": "nuclei: no matches",
+                      "description": f"nuclei reported no findings on {target or 'the target'}.",
+                      "target": target, "data": {"tool": "nuclei"}})
+    return specs
+
+
+PARSERS = {"ciscat": parse_ciscat_xml, "lynis": parse_lynis_report,
+           "nmap": parse_nmap_xml, "nuclei": parse_nuclei_jsonl}
 
 
 def parse_report(tool: str, text: str, target: str | None = None) -> list[dict]:

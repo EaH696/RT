@@ -6,13 +6,20 @@ FROM golang:1.24-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /out/rt-sandbox .
+# nuclei — web-app / CVE scanner (A4). Installed as a pinned-latest Go binary.
+RUN go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates openssh-client nmap \
+        ca-certificates openssh-client nmap lynis \
     && rm -rf /var/lib/apt/lists/*
-# Note: lynis / CIS-CAT are added here when you wire A6/A7 against real hosts.
+# Note: CIS-CAT (A7, license-gated) is added here when you wire it; lynis (A6)
+# and nuclei (A4) ship in this image.
 COPY --from=build /out/rt-sandbox /usr/local/bin/rt-sandbox
+COPY --from=build /go/bin/nuclei /usr/local/bin/nuclei
+# Pre-fetch nuclei templates at build so the first scan doesn't stall; falls back
+# to a runtime fetch if the network is unavailable during build.
+RUN nuclei -update-templates >/dev/null 2>&1 || true
 EXPOSE 8800
 ENTRYPOINT ["/usr/local/bin/rt-sandbox"]
 # Dev stand-in: serve on :8800, egress proxy = policy-gate, creds dir mounted.

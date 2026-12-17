@@ -98,3 +98,25 @@ def test_nmap_open_ports_become_services():
     assert svcs[0]["data"]["port"] == "22" and svcs[0]["data"]["service"] == "ssh"
     assert all(s["kind"] != "vuln" for s in specs)   # open ports are surface, not vulns
     assert any(s["kind"] == "note" for s in specs)
+
+
+NUCLEI_JSONL = (
+    '{"template-id":"CVE-2021-44228","info":{"name":"Log4j RCE",'
+    '"severity":"critical","tags":["cve","owasp-a06"],'
+    '"classification":{"cwe-id":["CWE-502"],"cve-id":["CVE-2021-44228"],"cvss-score":10.0}},'
+    '"matched-at":"https://app.acme.com/x","host":"app.acme.com"}\n'
+    '{"template-id":"tech-detect","info":{"name":"Tech detect","severity":"info","tags":["tech"]},'
+    '"matched-at":"https://app.acme.com"}\n'
+)
+
+def test_nuclei_vuln_and_info():
+    from rt.parsers import parse_nuclei_jsonl
+    specs = parse_nuclei_jsonl(NUCLEI_JSONL, target="app.acme.com")
+    vulns = [s for s in specs if s["kind"] == "vuln"]
+    notes = [s for s in specs if s["kind"] == "note"]
+    assert len(vulns) == 1 and len(notes) == 1
+    v = vulns[0]
+    assert v["data"]["severity"] == "critical"
+    assert v["data"]["cvss"] == "10.0"
+    assert "CWE-502" in v["data"]["references"] and "CVE-2021-44228" in v["data"]["references"]
+    assert "OWASP-A06" in v["data"]["references"]
