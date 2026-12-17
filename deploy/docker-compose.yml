@@ -1,15 +1,30 @@
 # RT self-hosted appliance — local/dev composition.
 #
+# `docker compose up --build` provisions a signed demo scope + a console token,
+# then brings up the full stack and serves the operator console at
+# http://localhost:8080. Read the token from gateway/CONSOLE_TOKEN.txt.
+#
 # On a real appliance these ship as a signed bundle and the sandbox gets a
-# hardened runtime (gVisor/Firecracker) with egress pinned to the policy-gate.
-# This compose file is the development stand-in.
+# hardened runtime (gVisor/Firecracker) with egress pinned to the policy-gate,
+# and the gateway runs with TLS. This compose file is the development stand-in.
 services:
+  # One-shot: sign a demo scope + mint a console token into the mounted volumes,
+  # then exit. Everything else waits for it to finish.
+  provision:
+    build: ../orchestrator
+    entrypoint: ["/bin/sh", "/provision.sh"]
+    environment:
+      - RT_ENGAGEMENT=JPN-SPA-2026
+    volumes:
+      - ./provision.sh:/provision.sh:ro
+      - ./scope:/scope
+      - ./gateway:/gateway
+    restart: "no"
+
   policy-gate:
     build: ../policy-gate
-    # -trust is the provisioned set of operator Ed25519 public keys (hex). The
-    # gate refuses to start, and refuses every target, unless scope.json is
-    # signed by a key in this store. Generate keys with `rt keygen`; put the
-    # .pub hex into ./scope/trust.json as a JSON array.
+    depends_on:
+      provision: { condition: service_completed_successfully }
     command: ["-scope", "/scope/scope.json", "-trust", "/scope/trust.json", "-addr", ":8700"]
     volumes:
       - ./scope:/scope:ro
@@ -18,32 +33,46 @@ services:
 
   sandbox:
     build: ../sandbox
-    depends_on: [policy-gate]
-    # In production: run with a container runtime that can launch nested,
-    # egress-controlled microVMs for each tool run.
+    depends_on:
+      policy-gate: { condition: service_started }
+    # Dev stand-in (LocalRuntime, egress NOT truly pinned). In production this
+    # runs under a pinned microVM runtime whose only route is the policy-gate.
+    command: ["-addr", ":8800", "-egress", "policy-gate:8700", "-creds", "/creds", "-dev"]
+    volumes:
+      - ./creds:/creds:ro
+    ports:
+      - "8800:8800"
+
+  orchestrator:
+    build: ../orchestrator
+    depends_on:
+      provision: { condition: service_completed_successfully }
+      sandbox: { condition: service_started }
+    # Seed a demo engagement on first boot, then run the console API the gateway
+    # proxies to (rt serve on :8070). See ./orchestrator/entrypoint.sh.
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    environment:
+      - RT_ENGAGEMENT=JPN-SPA-2026
+      - RT_SANDBOX=http://sandbox:8800
+      - RT_AGENT_BIN=${RT_AGENT_BIN:-claude}
+    volumes:
+      - ./orchestrator/entrypoint.sh:/entrypoint.sh:ro
+      - ./scope:/scope:ro
+      - ./seed:/seed:ro
+      - ./engagements:/engagements
 
   gateway:
     build: ../gateway
-    # The production edge: auth + TLS + multi-engagement routing in front of the
-    # orchestrator's `rt serve` console backends. Copy the *.example.json in
-    # ./gateway to real registry.json / tokens.json (with long random tokens)
-    # and mount TLS material before any real engagement.
+    depends_on:
+      provision: { condition: service_completed_successfully }
+      orchestrator: { condition: service_started }
+    # Authenticated edge: token auth + engagement routing + the console.
     command: ["-addr", ":8080", "-registry", "/cfg/registry.json", "-tokens", "/cfg/tokens.json", "-console", "/console/index.html"]
     volumes:
       - ./gateway:/cfg:ro
       - ../console:/console:ro
-    depends_on: [policy-gate]
     ports:
       - "8080:8080"
-
-  orchestrator:
-    build: ../orchestrator
-    depends_on: [policy-gate, sandbox]
-    environment:
-      # Point at a locally served model so no target data leaves the appliance.
-      - RT_AGENT_BIN=${RT_AGENT_BIN:-claude}
-    volumes:
-      - ./engagements:/engagements
 # A real deployment also adds: postgres (findings + hash-chained audit log),
 # neo4j (attack graph), a durable workflow engine (Temporal) for pause/resume
-# across the exploit confirmation gate, and the operator console (console/).
+# across the exploit confirmation gate, and TLS material for the gateway.

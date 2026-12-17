@@ -1,0 +1,4 @@
+hostname=jpn-db-01
+hardening_index=58
+warning[]=SSH-7408|SSH root login permitted|-|disable it
+suggestion[]=AUTH-9230|Increase password hash rounds|-|-
