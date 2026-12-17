@@ -27,5 +27,6 @@ else
   echo "rt: engagement $ENG already present — skipping seed"
 fi
 
-echo "rt: serving console API for $ENG on 0.0.0.0:8070"
-exec rt --store "$STORE" serve --host 0.0.0.0 --port 8070
+echo "rt: serving multi-engagement console API on 0.0.0.0:8070 (operators can create new engagements)"
+exec rt serve-multi --engagements-dir /engagements --host 0.0.0.0 --port 8070 \
+     --operator esmadi@hexalab.my --operator-key /scope/operator.key

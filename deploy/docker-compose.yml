@@ -66,8 +66,10 @@ services:
     depends_on:
       provision: { condition: service_completed_successfully }
       orchestrator: { condition: service_started }
-    # Authenticated edge: token auth + engagement routing + the console.
-    command: ["-addr", ":8080", "-registry", "/cfg/registry.json", "-tokens", "/cfg/tokens.json", "-console", "/console/index.html"]
+    # Authenticated edge: token auth + the console. In multi-engagement mode it
+    # routes every engagement to the orchestrator and accepts new-engagement
+    # creation from the console (-upstream).
+    command: ["-addr", ":8080", "-tokens", "/cfg/tokens.json", "-console", "/console/index.html", "-upstream", "http://orchestrator:8070"]
     volumes:
       - ./gateway:/cfg:ro
       - ../console:/console:ro

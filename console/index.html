@@ -61,6 +61,7 @@
   <span id="who" class="tag"></span>
   <div class="spacer"></div>
   <select id="engSelect" class="hidden"></select>
+  <button id="newBtn" class="ghost hidden">＋ New engagement</button>
   <button id="refreshBtn" class="ghost hidden">Refresh</button>
   <button id="logoutBtn" class="ghost hidden">Sign out</button>
 </header>
@@ -82,6 +83,23 @@
 
   <!-- engagement -->
   <section id="dash" class="hidden">
+    <!-- create a new engagement (new target environment) -->
+    <div id="newEng" class="card hidden">
+      <h2>New engagement</h2>
+      <div class="row" style="flex-direction:column;max-width:620px">
+        <input id="neId" placeholder="engagement id (e.g. ACME-2027) — letters, digits, . _ -">
+        <input id="neObjective" placeholder="objective (e.g. External + host assessment for ACME)">
+        <textarea id="neAllowed" rows="2" placeholder="allowed targets — CIDRs or domains, one per line or comma-separated (e.g. 192.168.50.0/24, app.acme.com)" style="background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 9px;color:var(--fg);font:inherit"></textarea>
+        <textarea id="neExcluded" rows="1" placeholder="excluded targets (optional)" style="background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 9px;color:var(--fg);font:inherit"></textarea>
+        <div class="row" style="align-items:center">
+          <button id="neCreate">Create engagement</button>
+          <button id="neCancel" class="ghost">Cancel</button>
+          <span id="neErr" class="err" style="margin:0"></span>
+        </div>
+        <p class="muted" style="margin:4px 0 0">A signed scope is generated for these targets; the policy gate will refuse anything outside them.</p>
+      </div>
+    </div>
+
     <div class="card">
       <h2>Engagement</h2>
       <div id="engMeta"></div>
@@ -128,7 +146,8 @@ function signOut(msg){
   TOKEN=""; ENG=null; sessionStorage.removeItem("rt_token");
   $("#dash").classList.add("hidden");
   $("#connect").classList.remove("hidden");
-  ["engSelect","refreshBtn","logoutBtn"].forEach(id=>$("#"+id).classList.add("hidden"));
+  ["engSelect","newBtn","refreshBtn","logoutBtn"].forEach(id=>$("#"+id).classList.add("hidden"));
+  $("#newEng").classList.add("hidden");
   $("#who").textContent="";
   if(msg) $("#connectErr").textContent=msg;
 }
@@ -146,7 +165,7 @@ async function connect(){
     if(!me.engagements || !me.engagements.length){
       $("#connectErr").textContent="no engagements visible for this token"; return;
     }
-    ["engSelect","refreshBtn","logoutBtn"].forEach(id=>$("#"+id).classList.remove("hidden"));
+    ["engSelect","newBtn","refreshBtn","logoutBtn"].forEach(id=>$("#"+id).classList.remove("hidden"));
     $("#connect").classList.add("hidden");
     $("#dash").classList.remove("hidden");
     ENG = me.engagements[0];
@@ -237,6 +256,42 @@ function renderGraph(g){
     }).join("")+`</tbody></table>`;
 }
 
+async function refreshEngagements(selectId){
+  const me = await api("/api/engagements");
+  const sel = $("#engSelect");
+  sel.innerHTML = (me.engagements||[]).map(id=>`<option>${esc(id)}</option>`).join("");
+  if(selectId) sel.value = selectId;
+  ENG = sel.value || (me.engagements||[])[0] || null;
+}
+
+function parseTargets(s){
+  return String(s||"").split(/[\s,]+/).map(x=>x.trim()).filter(Boolean);
+}
+
+async function createEngagement(){
+  $("#neErr").textContent="";
+  const id = $("#neId").value.trim();
+  const allowed = parseTargets($("#neAllowed").value);
+  if(!id){ $("#neErr").textContent="enter an engagement id"; return; }
+  if(!allowed.length){ $("#neErr").textContent="enter at least one allowed target"; return; }
+  try{
+    await api("/api/engagements", {
+      method:"POST", headers:Object.assign({"Content-Type":"application/json"},authHeaders()),
+      body:JSON.stringify({
+        engagement_id:id, objective:$("#neObjective").value.trim(),
+        allowed:allowed, excluded:parseTargets($("#neExcluded").value)
+      })
+    });
+    $("#newEng").classList.add("hidden");
+    ["neId","neObjective","neAllowed","neExcluded"].forEach(x=>$("#"+x).value="");
+    await refreshEngagements(id);
+    await load();
+  }catch(e){ $("#neErr").textContent = e.message; }
+}
+
+$("#newBtn").onclick = ()=>$("#newEng").classList.toggle("hidden");
+$("#neCancel").onclick = ()=>$("#newEng").classList.add("hidden");
+$("#neCreate").onclick = createEngagement;
 $("#connectBtn").onclick = connect;
 $("#token").addEventListener("keydown", e=>{ if(e.key==="Enter") connect(); });
 $("#engSelect").onchange = load;

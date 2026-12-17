@@ -288,6 +288,17 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_serve_multi(args) -> int:
+    """Serve many engagements and let the operator create new ones from the console."""
+    from .console_multi import serve_multi
+    key = None
+    if args.operator_key:
+        key = Path(args.operator_key).read_text(encoding="utf-8").strip()
+    serve_multi(args.engagements_dir, host=args.host, port=args.port,
+                operator=args.operator, operator_key_hex=key)
+    return 0
+
+
 def cmd_audit(args) -> int:
     from .audit import open_audit
     dsn = getattr(args, "audit", None) or str(Path(args.store) / "audit.db")
@@ -411,6 +422,14 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--port", type=int, default=8070)
     sv.set_defaults(func=cmd_serve)
+
+    sm = sub.add_parser("serve-multi", help="multi-engagement console API (create/switch from the console)")
+    sm.add_argument("--engagements-dir", default="/engagements")
+    sm.add_argument("--host", default="127.0.0.1")
+    sm.add_argument("--port", type=int, default=8070)
+    sm.add_argument("--operator", default="operator")
+    sm.add_argument("--operator-key", help="path to the operator seed-hex key, to sign new scopes")
+    sm.set_defaults(func=cmd_serve_multi)
 
     a = sub.add_parser("audit", help="the hash-chained evidence trail")
     asub = a.add_subparsers(dest="audit_cmd", required=True)
